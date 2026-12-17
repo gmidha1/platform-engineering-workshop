@@ -1,0 +1,183 @@
+= Module 11: Measure adoption and enforce quality standards
+:source-highlighter: rouge
+:toc: macro
+:toclevels: 1
+
+You have built a connected portal with self-service capabilities, a mapped software catalog, and an AI assistant. The platform is running. But how do you know if Parasol's developers are actually using it? And how do you ensure that the services they register in the catalog meet your platform team's quality standards?
+
+Without data, platform teams fall back on anecdotal feedback and periodic manual audits -- neither of which scales as the organisation grows. This module introduces two Red Hat Developer Hub plugins that replace guesswork with continuous, automated insight.
+
+[mermaid,svg,width=80%]
+----
+graph TB
+    DEV[👤 Developer] -->|navigates portal| RHDH[Red Hat Developer Hub]
+    PE[👤 Platform Engineer] -->|monitors| AI[Adoption Insights]
+    PE -->|monitors| SC[Scorecard]
+
+    RHDH -->|usage events| AI
+    AI -->|stores in| PG[PostgreSQL]
+
+    SC -->|reads quality metrics from| SQ[SonarQube]
+    SC -->|reads| CAT[Software Catalog]
+
+    style RHDH fill:#ee0000,stroke:#fff,stroke-width:3px,color:#fff,font-size:16px
+    style AI fill:#4d4d4d,stroke:#fff,stroke-width:3px,color:#fff,font-size:14px
+    style SC fill:#4d4d4d,stroke:#fff,stroke-width:3px,color:#fff,font-size:14px
+    style PE fill:#f5f5f5,stroke:#333,stroke-width:2px,color:#333,font-size:14px
+    style DEV fill:#f5f5f5,stroke:#333,stroke-width:2px,color:#333,font-size:14px
+    style PG fill:#326ce5,stroke:#fff,stroke-width:2px,color:#fff,font-size:14px
+    style SQ fill:#4d9ee8,stroke:#fff,stroke-width:2px,color:#fff,font-size:14px
+    style CAT fill:#ef7b4d,stroke:#fff,stroke-width:3px,color:#fff,font-size:14px
+----
+
+== Learning objectives
+
+By the end of this module, you will be able to:
+
+* Enable the Adoption Insights plugin by modifying an existing overlay
+* Interpret portal usage metrics to understand developer adoption of the platform
+* Enable the Scorecard plugin to surface SonarQube quality metrics per catalog entity
+* View entity scorecards to identify gaps in platform standards compliance
+
+:overlay-path: overlays/03-catalog-lightspeed-templates
+include::partial$skip-ahead.adoc[]
+
+== Exercise 1: Enable Adoption Insights
+
+The Adoption Insights plugin collects portal usage events and stores them in the Developer Hub PostgreSQL database -- no additional infrastructure is needed. It tracks four categories of activity:
+
+* **Visits** -- portal page views over time, broken down by page type
+* **Searches** -- catalog search terms, revealing what developers are looking for
+* **Scaffolder** -- which golden-path templates developers are running and how often
+* **TechDocs** -- which documentation pages are being read
+
+Three plugin packages work together to deliver this:
+
+[cols="1,2",options="header"]
+|===
+|Package
+|Role
+
+|`adoption-insights`
+|Frontend dashboard displayed in the Administration section
+
+|`adoption-insights-backend-dynamic`
+|Backend that receives and stores usage events in PostgreSQL
+
+|`analytics-module-adoption-insights-dynamic`
+|Bridges the Backstage analytics API to the backend -- without this, the backend receives no data
+|===
+
+These are pre-staged as comments in the overlay you applied in the previous module. You will uncomment them to enable the plugins without switching overlays.
+
+. Open the **GitLab** tab and navigate to *rhdh/ocp-pe-wkshp-rhdh-configs*
+
+. Open https://gitlab-gitlab.{openshift_cluster_ingress_domain}/rhdh/ocp-pe-wkshp-rhdh-configs/-/blob/main/overlays/03-catalog-lightspeed-templates/patches/dynamic-plugins.yaml[overlays/03-catalog-lightspeed-templates/patches/dynamic-plugins.yaml,window=gitlab] and click the **Edit** (pencil) icon
+
+. Find the `# Adoption Insights` section near the bottom of the plugins list and remove the `#` characters from all lines so they read:
++
+[source,yaml]
+----
+      # Adoption Insights
+      - package: ./dynamic-plugins/dist/red-hat-developer-hub-backstage-plugin-adoption-insights
+        disabled: false
+        pluginConfig:
+          dynamicPlugins:
+            frontend:
+              default.main-menu-items:
+                menuItems:
+                  default.admin:
+                    title: Administration
+                    icon: admin
+                    priority: 10
+      - package: ./dynamic-plugins/dist/red-hat-developer-hub-backstage-plugin-adoption-insights-backend-dynamic
+        disabled: false
+      - package: ./dynamic-plugins/dist/red-hat-developer-hub-backstage-plugin-analytics-module-adoption-insights-dynamic
+        disabled: false
+----
++
+NOTE: The `pluginConfig` block on the frontend plugin adds the **Administration** entry to the sidebar. Without it the plugin loads but the dashboard is not accessible from the navigation.
+
+. Click **Commit changes**. Argo CD detects the change automatically and begins syncing -- the same GitOps flow you have used throughout this workshop.
+
+. Wait for the Developer Hub Pod to roll out the updated plugin configuration:
++
+[source,bash,role="execute",subs="attributes+"]
+----
+oc rollout status deployment/backstage-developer-hub -n rhdh
+----
+
+=== Explore the Adoption Insights dashboard
+
+NOTE: Adoption Insights is only visible to platform engineers. If you are logged in as `dev1` or `dev2`, log out and log back in as `pe1` (password: `{common_password}`) before continuing.
+
+. In Developer Hub, click **Administration** in the left sidebar and select **Adoption Insights**
++
+image::adoption-scorecard/adoption-insights-dashboard.png[Adoption Insights dashboard showing portal usage metrics,link=self,window=blank,align="center",width=700,title="Adoption Insights: portal usage analytics for the platform team"]
+
+. Explore the four metric panels:
++
+* Navigate to several catalog entities, run a search, and open a TechDocs page to generate events, then refresh the dashboard to see your activity appear
+* **Searches** -- look for search terms with no results. These reveal gaps in the catalog: things developers expect to find but cannot
+* **Scaffolder** -- template run counts validate that your golden-path investment is being used. Low counts signal a discoverability or friction problem
+* **TechDocs** -- documentation read counts show which pages deliver value and which are overlooked
+
+TIP: Adoption data accumulates over time. In a production environment, platform teams review these trends weekly to prioritise catalog improvements and identify underused platform capabilities.
+
+== Exercise 2: Enable the Scorecard Plugin
+
+In Module 9, every application created from the golden-path template was automatically scanned by SonarQube as part of the CI pipeline. That quality data exists in SonarQube -- but until now, the platform team had to open SonarQube directly to find it.
+
+The Scorecard plugin changes this. It aggregates quality metrics from platform tools already in use and surfaces them per catalog entity inside Developer Hub. The Jira backend module was already enabled in this workshop environment alongside the Jira plugin. This exercise adds the main Scorecard frontend, the backend orchestrator, and the SonarQube module that connects to your running SonarQube instance.
+
+. Open https://gitlab-gitlab.{openshift_cluster_ingress_domain}/rhdh/ocp-pe-wkshp-rhdh-configs/-/blob/main/overlays/03-catalog-lightspeed-templates/patches/dynamic-plugins.yaml[overlays/03-catalog-lightspeed-templates/patches/dynamic-plugins.yaml,window=gitlab] and click the **Edit** (pencil) icon
+
+. Find the `# Scorecard` section and remove the `#` characters from all lines so they read:
++
+[source,yaml]
+----
+      # Scorecard
+      - package: oci://ghcr.io/redhat-developer/rhdh-plugin-export-overlays/red-hat-developer-hub-backstage-plugin-scorecard:bs_1.49.4__2.7.8
+        disabled: false
+      - package: oci://ghcr.io/redhat-developer/rhdh-plugin-export-overlays/red-hat-developer-hub-backstage-plugin-scorecard-backend:bs_1.49.4__2.7.8
+        disabled: false
+      - package: oci://ghcr.io/redhat-developer/rhdh-plugin-export-overlays/red-hat-developer-hub-backstage-plugin-scorecard-backend-module-sonarqube:bs_1.49.4__0.1.7
+        disabled: false
+----
+
+. Click **Commit changes** and wait for Developer Hub to roll out:
++
+[source,bash,role="execute",subs="attributes+"]
+----
+oc rollout status deployment/backstage-developer-hub -n rhdh
+----
+
+. Navigate to the **parasol-insurance** component in the catalog and click the **Scorecard** tab
++
+image::adoption-scorecard/scorecard-entity-tab.png[Scorecard tab on the parasol-insurance entity showing SonarQube code quality metrics,link=self,window=blank,align="center",width=700,title="Scorecard: SonarQube code quality metrics surfaced per catalog entity"]
++
+You should see code quality metrics pulled from the SonarQube instance running in your cluster -- the same scan results the CI pipeline produced in Module 9, now visible directly in the catalog.
+
+== Exercise 3: Quality trends across the catalog
+
+No configuration changes are needed for this exercise. You will explore how the Scorecard data looks across multiple entities and how the platform team uses it.
+
+. Navigate to other catalog entities such as `parasol-store` and `parasol-store-api` and open their **Scorecard** tab. Compare the code quality metrics across components -- this gives the platform team an instant view of which services have quality debt without querying SonarQube directly.
+
+. Navigate to the Developer Hub **homepage**. Look for the scorecard aggregate card showing quality health across all catalog entities.
++
+image::adoption-scorecard/scorecard-homepage-card.png[Scorecard homepage card showing aggregate quality metrics across all catalog entities,link=self,window=blank,align="center",width=700,title="Scorecard homepage card: aggregate quality health across the catalog"]
+
+. Notice the connection back to Module 9: the template you ran created an application, the pipeline scanned its code with SonarQube, and that quality data is now part of the catalog -- visible to both humans and AI agents querying the portal.
+
+TIP: As the catalog grows, the platform team can use the scorecard aggregate view to identify teams or components that consistently have low coverage or high vulnerability counts, and reach out proactively rather than waiting for incidents.
+
+== Module summary
+
+Developer Hub now surfaces the data platform engineers need to measure success and enforce standards continuously -- without leaving the portal.
+
+**Key takeaway:**
+Building the portal is not the end of the platform engineering journey. Knowing whether developers use it, and whether the components they register meet quality standards, is what allows the platform team to improve iteratively. Adoption Insights answers *who is using what*; Scorecards answer *are teams following the standards*.
+
+**Next steps:**
+Refer to xref:12-troubleshooting.adoc[Troubleshooting] if you encounter issues during the workshop.
