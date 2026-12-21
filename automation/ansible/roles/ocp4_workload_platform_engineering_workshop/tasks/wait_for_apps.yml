@@ -52,7 +52,7 @@
       | rejectattr('status.health.status', 'equalto', 'Healthy')
       | list
       | length == 0
-  ignore_errors: true
+  ignore_errors: "{{ ocp4_workload_platform_engineering_workshop_wait_for_apps_ignore_errors }}"
 
 - name: Report unhealthy Applications
   when: r_argocd_apps_status is failed
