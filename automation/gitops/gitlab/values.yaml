@@ -41,7 +41,7 @@ gitlab:
         - name: rhdh-template-developer-self-service
           url: https://github.com/redhat-pe-workshop/rhdh-template-developer-self-service.git
         - name: ocp-pe-wkshp-rhdh-configs
-          url: https://github.com/redhat-pe-workshop/ocp-pe-wkshp-rhdh-configs.git
+          url: https://github.com/gmidha1/ocp-pe-wkshp-rhdh-configs.git
         - name: ocp-pe-wkshp-dev-spaces-config
           url: https://github.com/redhat-pe-workshop/ocp-pe-wkshp-dev-spaces-config.git
         - name: prerequisite-samples
